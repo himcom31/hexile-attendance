@@ -43,7 +43,7 @@ app.use('/api/admin/dashboard', dashboardRoutes);
 app.use('/api/admin/leaves', leaveRoutes);
 app.use('/api/admin/corrections', attendanceCorrectionRoutes);
 app.use('/api/admin/reports', reportRoutes);
-app.use('/api/admin/enrollments', enrollmentRoutes);
+// app.use('/api/admin/enrollments', enrollmentRoutes);
 
 // Employee phone enrollment (QR se khulta hai, login nahi)
 app.use('/api/enroll', enrollmentPublicRoutes);
