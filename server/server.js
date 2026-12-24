@@ -55,13 +55,37 @@ app.use('/api/employee', employeeAppRoutes);
 app.use('/api', (req, res) => res.status(404).json({ message: 'API route not found' }));
 
 // Admin panel build (dist) serve karein, agar folder mojood ho
-const distPath = path.join(__dirname, 'dist');
-if (fs.existsSync(path.join(distPath, 'index.html'))) {
-  app.use(express.static(distPath));
-  // SPA routes (/employees, /enroll/:token) index.html par jaayenge
-  app.get('/{*path}', (req, res) => res.sendFile(path.join(distPath, 'index.html')));
+const possiblePaths = [
+  path.join(__dirname, '../dist'),
+  '/home/u873522560/domains/graminkcart.in/nodejs/dist',
+  path.join(__dirname, '../../dist'),
+];
+
+let frontendDist = null;
+for (const p of possiblePaths) {
+  if (fs.existsSync(p) && fs.existsSync(path.join(p, 'index.html'))) {
+    frontendDist = p;
+    break;
+  }
+}
+
+console.log('📁 __dirname:', __dirname);
+console.log('📁 frontendDist resolved:', frontendDist);
+
+if (frontendDist) {
+  app.use(express.static(frontendDist));
+  app.get('/{*path}', (req, res) => {
+    // API routes should never fall through to index.html
+    if (req.path.startsWith('/api/')) {
+      return res.status(404).json({ error: 'API route not found' });
+    }
+    res.sendFile(path.join(frontendDist, 'index.html'));
+  });
 } else {
-  console.error('❌ dist/index.html nahi mila. Admin panel ka build upload karein.');
+  console.error('❌ dist/index.html nahi mila kisi bhi path pe!');
+  app.get('/{*path}', (req, res) => {
+    res.status(500).send('Frontend build not found. Please upload dist/ folder.');
+  });
 }
 
 app.use(errorHandler);
