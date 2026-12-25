@@ -1,13 +1,13 @@
 import * as Employee from '../models/employee.model.js';
 import * as Attendance from '../models/attendance.model.js';
+import * as Holiday from '../models/holiday.model.js';
 import { getOffice } from '../models/office.model.js';
 import { getShift } from '../models/shift.model.js';
 import { istNow, toMinutes } from '../utils/time.js';
 import { distanceMeters } from '../utils/geo.js';
-import * as Holiday from '../models/holiday.model.js';
 import { weekdayOf } from '../utils/dayType.js';
 
-// Face distance ka limit. Chhota number = zyada strict. 0.5 se shuru karein, test karke badlein.
+// Face distance ka limit. Chhota number = zyada strict. Test ke baad adjust karein.
 const FACE_MATCH_THRESHOLD = 0.5;
 
 const fail = (status, message) => ({ ok: false, status, message });
@@ -19,15 +19,25 @@ function faceDistance(a, b) {
   return Math.sqrt(sum);
 }
 
-// Check-in aur check-out dono ke liye: location, radius, face match
+// Check-in aur check-out dono ke liye: location, radius, face match, aur optional mock/liveness checks
 async function verifyPunch(req) {
-  const { latitude, longitude, descriptor } = req.body ?? {};
+  const { latitude, longitude, descriptor, isMock = false, livenessPassed = false } = req.body ?? {};
 
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     return fail(400, 'Location is required');
   }
   if (!Array.isArray(descriptor) || descriptor.length !== 128 || !descriptor.every(Number.isFinite)) {
     return fail(400, 'Face scan is required');
+  }
+
+  // Mock location par block (policy: chahein to ise hata dein)
+  if (Boolean(isMock)) {
+    return fail(403, 'Mock location allowed nahi hai. Real GPS on karke try karein.');
+  }
+
+  // Liveness check pass na ho to block (app mein blink check ready hone ke baad hi on karein)
+  if (!Boolean(livenessPassed)) {
+    return fail(403, 'Liveness check pass karein (aankh jhapkayein)');
   }
 
   const employee = await Employee.findById(req.employee.id);
@@ -49,10 +59,13 @@ async function verifyPunch(req) {
 
   return {
     ok: true,
+    employee,
     latitude,
     longitude,
     distance,
     faceDistance: Number(score.toFixed(4)),
+    isMock: Boolean(isMock),
+    livenessPassed: Boolean(livenessPassed),
   };
 }
 
@@ -66,25 +79,31 @@ export async function checkIn(req, res) {
   if (!verified.ok) return res.status(verified.status).json({ message: verified.message });
 
   const now = istNow();
-  if (await Attendance.findToday(req.employee.id, now.date)) {
+  const employee = verified.employee;
+
+  if (employee.joiningDate && now.date < employee.joiningDate) {
+    return res.status(403).json({ message: 'Aapki joining date abhi aayi nahi hai' });
+  }
+
+  if (await Attendance.findToday(employee.id, now.date)) {
     return res.status(409).json({ message: 'You have already checked in today' });
   }
 
   const shift = await getShift();
   if (!shift) return res.status(503).json({ message: 'Shift timing is not set. Ask admin.' });
 
-  // Holiday ya weekly off par bhi check-in allowed hai (kaam par aana ho sakta hai)
   const holiday = await Holiday.isHoliday(now.date);
   const weeklyOff = shift.weeklyOffDays.includes(weekdayOf(now.date));
-  const offDay = holiday ? 'holiday' : weeklyOff ? 'weekly_off' : null;
+  if (holiday || weeklyOff) {
+    return res.status(403).json({ message: 'Aaj holiday ya weekly off hai, check-in ki zaroorat nahi' });
+  }
 
-  // Off day par late nahi lagta, status present rahega
-  const late = !offDay && now.minutes > toMinutes(shift.checkInTime) + shift.graceMinutes;
+  const late = now.minutes > toMinutes(shift.checkInTime) + shift.graceMinutes;
   const status = late ? 'late' : 'present';
 
   try {
     await Attendance.insertCheckIn({
-      employeeId: req.employee.id,
+      employeeId: employee.id,
       date: now.date,
       stamp: now.stamp,
       status,
@@ -92,6 +111,8 @@ export async function checkIn(req, res) {
       longitude: verified.longitude,
       distance: verified.distance,
       faceDistance: verified.faceDistance,
+      isMock: verified.isMock,
+      livenessPassed: verified.livenessPassed,
     });
   } catch (err) {
     if (err.code === 'ER_DUP_ENTRY') {
@@ -100,7 +121,7 @@ export async function checkIn(req, res) {
     throw err;
   }
 
-  res.status(201).json({ message: 'Check-in saved', status, time: now.stamp, offDay });
+  res.status(201).json({ message: 'Check-in saved', status, time: now.stamp });
 }
 
 export async function checkOut(req, res) {
@@ -108,7 +129,7 @@ export async function checkOut(req, res) {
   if (!verified.ok) return res.status(verified.status).json({ message: verified.message });
 
   const now = istNow();
-  const row = await Attendance.findToday(req.employee.id, now.date);
+  const row = await Attendance.findToday(verified.employee.id, now.date);
   if (!row) return res.status(400).json({ message: 'Check-in first' });
   if (row.checkOut) return res.status(409).json({ message: 'You have already checked out today' });
 

@@ -16,9 +16,12 @@ export async function findToday(employeeId, date) {
 export async function insertCheckIn(a) {
   await db.execute(
     `INSERT INTO attendance (employee_id, work_date, check_in, status, check_in_lat,
-       check_in_lng, check_in_distance_m, check_in_face_distance)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-    [a.employeeId, a.date, a.stamp, a.status, a.latitude, a.longitude, a.distance, a.faceDistance]
+       check_in_lng, check_in_distance_m, check_in_face_distance, is_mock, liveness_passed)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    [
+      a.employeeId, a.date, a.stamp, a.status, a.latitude, a.longitude,
+      a.distance, a.faceDistance, a.isMock ? 1 : 0, a.livenessPassed ? 1 : 0,
+    ]
   );
 }
 

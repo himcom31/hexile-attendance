@@ -1,6 +1,6 @@
 import * as Leave from '../models/leave.model.js';
 import { db } from '../../config/db.js';
-
+import { notifyEmployee } from '../utils/notify.js';
 const NAME_MAX = 60;
 
 // ---------- Leave types ----------
@@ -84,6 +84,8 @@ export async function decide(req, res) {
     const status = action === 'approve' ? 'approved' : 'rejected';
     await Leave.setDecision(conn, request.id, status, note || null);
     await conn.commit();
+        notifyEmployee(request.employeeId, 'Leave update', `Your leave request was ${status}.`);
+
     res.json({ ok: true, status });
   } catch (err) {
     await conn.rollback();

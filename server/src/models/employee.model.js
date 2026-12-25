@@ -62,3 +62,13 @@ export async function saveFace(id, descriptor) {
   ]);
   return result.affectedRows;
 }
+
+
+export async function savePushToken(id, token) {
+  await db.execute('UPDATE employees SET push_token = ? WHERE id = ?', [token, id]);
+}
+
+export async function findPushToken(id) {
+  const [rows] = await db.execute('SELECT push_token AS pushToken FROM employees WHERE id = ?', [id]);
+  return rows[0]?.pushToken ?? null;
+}

@@ -1,4 +1,4 @@
-import { db } from '../../config/db.js';
+import { db } from '../config/db.js';
 
 export async function findByDate(date, department) {
   const [rows] = await db.execute(
@@ -6,7 +6,9 @@ export async function findByDate(date, department) {
             DATE_FORMAT(a.check_in, '%H:%i') AS checkIn,
             DATE_FORMAT(a.check_out, '%H:%i') AS checkOut,
             TIMESTAMPDIFF(MINUTE, a.check_in, a.check_out) AS workedMinutes,
-            a.check_in_distance_m AS distance
+            a.check_in_distance_m AS distance,
+            a.is_mock AS isMock,
+            a.liveness_passed AS livenessPassed
      FROM attendance a
      JOIN employees e ON e.id = a.employee_id
      WHERE a.work_date = ? AND (? = '' OR e.department = ?)
@@ -41,6 +43,22 @@ export async function countAbsent(date) {
     [date, date, date]
   );
   return Number(rows[0].total);
+}
+
+// Department ke hisaab se total aur present count
+export async function departmentBreakdown(date) {
+  const [rows] = await db.execute(
+    `SELECT COALESCE(NULLIF(e.department, ''), 'Unassigned') AS department,
+            COUNT(*) AS total,
+            SUM(CASE WHEN a.id IS NOT NULL THEN 1 ELSE 0 END) AS present
+     FROM employees e
+     LEFT JOIN attendance a ON a.employee_id = e.id AND a.work_date = ?
+     WHERE e.status = 'active'
+     GROUP BY department
+     ORDER BY department`,
+    [date]
+  );
+  return rows.map((r) => ({ ...r, total: Number(r.total), present: Number(r.present) }));
 }
 
 export async function findAudit(attendanceId) {

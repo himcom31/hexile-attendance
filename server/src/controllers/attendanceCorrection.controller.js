@@ -3,6 +3,7 @@ import * as Employee from '../models/employee.model.js';
 import { getShift } from '../models/shift.model.js';
 import { db } from '../../config/db.js';
 import { istNow, toMinutes } from '../utils/time.js';
+import { notifyEmployee } from '../utils/notify.js';
 
 const DATE_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 const TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
@@ -150,6 +151,8 @@ export async function decide(req, res) {
     const status = action === 'approve' ? 'approved' : 'rejected';
     await Correction.setDecision(conn, correction.id, status, note || null);
     await conn.commit();
+        notifyEmployee(correction.employeeId, 'Attendance correction', `Your correction request was ${status}.`);
+
     res.json({ ok: true, status });
   } catch (err) {
     await conn.rollback();

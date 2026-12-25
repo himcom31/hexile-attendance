@@ -12,8 +12,9 @@ const styles = `
   .dashboard-page .card.late { border-top-color: #f0b44c; }
   .dashboard-page .card.absent { border-top-color: #b3261e; }
   .dashboard-page .card.leave { border-top-color: #6b7d7b; }
+  .dashboard-page .card.pending { border-top-color: #1f3d7a; }
   .dashboard-page h2 { font-size: 1.1rem; margin: 0 0 10px; }
-  .dashboard-page .table-wrap { overflow-x: auto; background: #fff; border-radius: 10px; }
+  .dashboard-page .table-wrap { overflow-x: auto; background: #fff; border-radius: 10px; margin-bottom: 24px; }
   .dashboard-page table { width: 100%; border-collapse: collapse; }
   .dashboard-page th, .dashboard-page td { padding: 10px 12px; border-bottom: 1px solid #ddd; text-align: left; white-space: nowrap; }
   .dashboard-page .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.85rem; }
@@ -53,13 +54,41 @@ export default function Dashboard() {
 
       {data && (
         <>
-          <p className="muted">Today: {data.date}</p>
+          <p className="muted">Today: {data.date}{data.offDay ? ' (holiday / weekly off)' : ''}</p>
+
           <div className="cards">
             <div className="card">Total Employees<strong>{data.totalActive}</strong></div>
             <div className="card">Present<strong>{data.present}</strong></div>
             <div className="card late">Late<strong>{data.late}</strong></div>
             <div className="card absent">Absent<strong>{data.absent}</strong></div>
             <div className="card leave">On Leave<strong>{data.onLeave}</strong></div>
+            <div className="card pending">Pending leaves<strong>{data.pendingLeaves}</strong></div>
+            <div className="card pending">Pending corrections<strong>{data.pendingCorrections}</strong></div>
+          </div>
+
+          <h2>Department-wise</h2>
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Department</th>
+                  <th>Present</th>
+                  <th>Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {data.departments.length === 0 && (
+                  <tr><td colSpan="3" className="muted">No active employees</td></tr>
+                )}
+                {data.departments.map((d) => (
+                  <tr key={d.department}>
+                    <td>{d.department}</td>
+                    <td>{d.present}</td>
+                    <td>{d.total}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
 
           <h2>Latest check-ins</h2>

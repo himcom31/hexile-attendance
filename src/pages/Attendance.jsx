@@ -20,9 +20,11 @@ const styles = `
   .attendance-page th, .attendance-page td { padding: 10px 12px; border-bottom: 1px solid #ddd; text-align: left; white-space: nowrap; }
   .attendance-page button { padding: 6px 10px; border: 0; border-radius: 6px; background: #123c3a; color: #fff; font: inherit; font-size: 0.85rem; cursor: pointer; }
   .attendance-page button.secondary { background: #e4ecea; color: #152b2a; }
-  .attendance-page .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.85rem; }
+  .attendance-page .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.85rem; margin-right: 4px; }
   .attendance-page .present { background: #d9f2e3; color: #1d6b3a; }
   .attendance-page .late { background: #fde9c4; color: #8a5a00; }
+  .attendance-page .mock { background: #f7d6d3; color: #b3261e; }
+  .attendance-page .live { background: #dbe7ff; color: #1f3d7a; }
   .attendance-page .error { color: #b3261e; }
   .attendance-page .muted { color: #6b7d7b; }
 `;
@@ -122,7 +124,7 @@ export default function Attendance() {
           </div>
           {!history.rows && <p className="muted">Loading…</p>}
           {history.rows && history.rows.length === 0 && (
-            <p className="muted">Is record mein koi change nahi hua hai.</p>
+            <p className="muted">No changes recorded for this entry.</p>
           )}
           {history.rows && history.rows.length > 0 && (
             <div className="table-wrap">
@@ -164,14 +166,15 @@ export default function Attendance() {
               <th>Check Out</th>
               <th>Worked</th>
               <th>Distance</th>
+              <th>Flags</th>
               <th>Status</th>
               <th>History</th>
             </tr>
           </thead>
           <tbody>
-            {loading && <tr><td colSpan="9">Loading…</td></tr>}
+            {loading && <tr><td colSpan="10">Loading…</td></tr>}
             {!loading && data?.records.length === 0 && (
-              <tr><td colSpan="9" className="muted">No attendance for {date}</td></tr>
+              <tr><td colSpan="10" className="muted">No attendance for {date}</td></tr>
             )}
             {!loading &&
               data?.records.map((r) => (
@@ -183,6 +186,11 @@ export default function Attendance() {
                   <td>{r.checkOut || '-'}</td>
                   <td>{formatWorked(r.workedMinutes)}</td>
                   <td>{r.distance != null ? `${r.distance} m` : '-'}</td>
+                  <td>
+                    {r.isMock ? <span className="badge mock">Mock GPS</span> : null}
+                    {r.livenessPassed ? <span className="badge live">Live</span> : null}
+                    {!r.isMock && !r.livenessPassed ? '-' : null}
+                  </td>
                   <td>
                     <span className={`badge ${r.status}`}>{r.status}</span>
                   </td>

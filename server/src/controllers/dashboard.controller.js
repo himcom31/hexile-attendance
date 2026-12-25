@@ -11,15 +11,17 @@ export async function summary(req, res) {
   const shift = await getShift();
   const weeklyOffDays = shift?.weeklyOffDays ?? [0];
 
-  const [records, totalActive, onLeave, absentCount, isHoliday] = await Promise.all([
-    AdminAttendance.findByDate(date, ''),
-    AdminAttendance.countActive(''),
-    Leave.countOnLeave(date),
-    AdminAttendance.countAbsent(date),
-    Holiday.isHoliday(date),
-  ]);
+  const [records, totalActive, onLeave, absentCount, isHoliday, departments, pending] =
+    await Promise.all([
+      AdminAttendance.findByDate(date, ''),
+      AdminAttendance.countActive(''),
+      Leave.countOnLeave(date),
+      AdminAttendance.countAbsent(date),
+      Holiday.isHoliday(date),
+      AdminAttendance.departmentBreakdown(date),
+      Pending.countPending(),
+    ]);
 
-  // Holiday ya weekly off par absent koi nahi hota
   const offDay = isHoliday || weeklyOffDays.includes(weekdayOf(date));
 
   const present = records.filter((r) => r.status === 'present').length;
@@ -38,6 +40,9 @@ export async function summary(req, res) {
     onLeave,
     absent: offDay ? 0 : absentCount,
     recent,
+    departments,
+    pendingLeaves: pending.leaves,
+    pendingCorrections: pending.corrections,
   });
 }
 
