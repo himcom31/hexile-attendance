@@ -12,6 +12,7 @@ import Office from './pages/Office.jsx';
 import Reports from './pages/Reports.jsx';
 import Settings from './pages/Settings.jsx';
 import EnrollPage from './pages/EnrollPage.jsx';
+import CapturePage from './pages/CapturePage.jsx';
 
 export default function App() {
   return (
@@ -31,6 +32,7 @@ export default function App() {
         </Route>
       </Route>
       <Route path="/enroll/:token" element={<EnrollPage />} />
+      <Route path="/capture" element={<CapturePage />} />
       <Route path="*" element={<Navigate to="/" replace />} />
     </Routes>
   );

@@ -1,8 +1,9 @@
-import { db } from '../../config/db.js';
+import { db } from '../config/db.js';
 
 const SELECT_FIELDS = `id, work_date AS workDate,
   DATE_FORMAT(check_in, '%Y-%m-%d %H:%i:%s') AS checkIn,
   DATE_FORMAT(check_out, '%Y-%m-%d %H:%i:%s') AS checkOut,
+  TIMESTAMPDIFF(MINUTE, check_in, check_out) AS workedMinutes,
   status`;
 
 export async function findToday(employeeId, date) {
