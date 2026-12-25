@@ -59,7 +59,7 @@ export default function Office() {
 
   function useMyLocation() {
     if (!navigator.geolocation) {
-      setMessage({ type: 'error', text: 'Is browser mein location support nahi hai' });
+      setMessage({ type: 'error', text: 'Location is not supported in this browser' });
       return;
     }
     setLocating(true);
@@ -74,7 +74,7 @@ export default function Office() {
         setLocating(false);
       },
       () => {
-        setMessage({ type: 'error', text: 'Location nahi mili. Browser ki permission check karein.' });
+        setMessage({ type: 'error', text: 'Could not get location. Please check the browser permission.' });
         setLocating(false);
       },
       { enableHighAccuracy: true, timeout: 15000 }
@@ -95,7 +95,7 @@ export default function Office() {
         }),
       });
       setSaved(office);
-      setMessage({ type: 'success', text: 'Office location save ho gayi' });
+      setMessage({ type: 'success', text: 'Office location saved successfully' });
     } catch (err) {
       setMessage({ type: 'error', text: err.message });
     } finally {
@@ -115,7 +115,7 @@ export default function Office() {
           <p className="current">
             {saved
               ? `Saved: ${saved.latitude}, ${saved.longitude} (radius ${saved.radius} m)`
-              : 'Office location abhi set nahi hai'}
+              : 'Office location is not set yet'}
           </p>
         )}
 
@@ -145,7 +145,7 @@ export default function Office() {
             />
           </label>
           <label>
-            Allowed radius (metre, 20 to 1000)
+            Allowed radius (metres, 20 to 1000)
             <input
               type="number"
               min="20"
@@ -159,12 +159,12 @@ export default function Office() {
 
           <div className="actions">
             <button type="button" className="secondary" onClick={useMyLocation} disabled={locating}>
-              {locating ? 'Location le raha hoon…' : 'Meri location lein'}
+              {locating ? 'Getting location…' : 'Use my location'}
             </button>
             <button disabled={saving || loading}>{saving ? 'Saving…' : 'Save location'}</button>
           </div>
           <p className="muted">
-            Office ke gate par khade hokar "Meri location lein" dabayein. Ya Google Maps mein office par right-click karke latitude, longitude copy karein.
+            Stand at the office gate and click "Use my location". Or right-click the office on Google Maps and copy the latitude and longitude.
           </p>
         </form>
 
