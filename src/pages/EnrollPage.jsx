@@ -1,13 +1,18 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { loadFaceModels, captureDescriptor } from '../utils/faceApi.js';
+import { loadFaceModels, captureSample } from '../utils/faceApi.js';
 
 const API_URL = import.meta.env.VITE_API_URL;
 const SAMPLES = 3;
 const COUNTDOWN_SECONDS = 3;
+const POLL_MS = 200;
 const SAMPLE_GAP_MS = 800;
 const SCAN_TIMEOUT_MS = 60000;
 const MAX_DISTANCE_BETWEEN_SAMPLES = 0.4;
+
+// Blink thresholds (Eye Aspect Ratio). Tune on real devices.
+const EAR_CLOSED = 0.21;
+const EAR_OPEN = 0.26;
 
 const styles = `
   body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f5; color: #152b2a; }
@@ -25,13 +30,14 @@ const styles = `
   .enroll-card .error { margin: 0; color: #b3261e; }
 `;
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
 function distance(a, b) {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += (a[i] - b[i]) ** 2;
   return Math.sqrt(sum);
 }
 
-// All samples must belong to the same person: the distance between every pair must be within the limit
 function samplesConsistent(samples) {
   for (let i = 0; i < samples.length; i++) {
     for (let j = i + 1; j < samples.length; j++) {
@@ -40,8 +46,6 @@ function samplesConsistent(samples) {
   }
   return true;
 }
-
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default function EnrollPage() {
   const { token } = useParams();
@@ -54,6 +58,7 @@ export default function EnrollPage() {
   const [message, setMessage] = useState('');
   const [countdown, setCountdown] = useState(0);
   const [progress, setProgress] = useState(0);
+  const [blinked, setBlinked] = useState(false);
   const [error, setError] = useState('');
 
   function stopCamera() {
@@ -69,7 +74,7 @@ export default function EnrollPage() {
     return stopCamera;
   }, [token]);
 
-  async function submitSamples(samples) {
+  async function submitSamples(samples, livenessPassed) {
     setPhase('submitting');
     const average = samples[0].map((_, i) => samples.reduce((sum, s) => sum + s[i], 0) / samples.length);
     try {
@@ -82,6 +87,7 @@ export default function EnrollPage() {
           latitude: coords.latitude,
           longitude: coords.longitude,
           descriptor: average,
+          livenessPassed,
         }),
       });
       const body = await res.json();
@@ -95,7 +101,7 @@ export default function EnrollPage() {
     }
   }
 
-  // Scanning: camera opens right away, samples are taken after the countdown
+  // Scanning: camera on, blink, then 3 consistent samples
   useEffect(() => {
     if (phase !== 'scanning') return;
     let cancelled = false;
@@ -116,49 +122,72 @@ export default function EnrollPage() {
         await loadFaceModels();
         if (cancelled) return;
 
-        // Countdown: time for the employee to position their face correctly
         for (let s = COUNTDOWN_SECONDS; s > 0; s--) {
           if (cancelled) return;
           setCountdown(s);
-          setMessage('Keep your face in front of the camera and look straight ahead.');
+          setMessage('Look straight at the camera.');
           await sleep(1000);
         }
         setCountdown(0);
+        setMessage('Blink once to confirm you are live.');
 
         const startedAt = Date.now();
-        let samples = [];
+        const samples = [];
+        let lastSampleAt = 0;
+        let closedSeen = false;
+        let blinkDetected = false;
 
         while (!cancelled) {
           if (Date.now() - startedAt > SCAN_TIMEOUT_MS) {
             stopCamera();
-            setError('Face not detected. Improve the lighting and try again.');
+            setError(
+              blinkDetected
+                ? 'Face not detected consistently. Improve the lighting and try again.'
+                : 'No blink detected. Start a new QR and try again.'
+            );
             setPhase('error');
             return;
           }
 
-          const d = await captureDescriptor(videoRef.current).catch(() => null);
-          if (d) {
-            samples.push(d);
-            setProgress(samples.length);
-            setMessage(`Capture ${samples.length} of ${SAMPLES}`);
+          const sample = await captureSample(videoRef.current).catch(() => null);
+
+          if (sample) {
+            if (sample.ear < EAR_CLOSED) {
+              closedSeen = true;
+            } else if (sample.ear > EAR_OPEN && closedSeen) {
+              closedSeen = false;
+              if (!blinkDetected) {
+                blinkDetected = true;
+                setBlinked(true);
+                setMessage('Blink detected. Keep your face steady.');
+              }
+            }
+
+            const now = Date.now();
+            if (samples.length < SAMPLES && now - lastSampleAt >= SAMPLE_GAP_MS) {
+              samples.push(sample.descriptor);
+              lastSampleAt = now;
+              setProgress(samples.length);
+            }
           }
 
-          if (samples.length >= SAMPLES) {
+          if (samples.length >= SAMPLES && blinkDetected) {
             if (samplesConsistent(samples)) {
-              submitSamples(samples);
+              stopCamera();
+              setPhase('submitting');
+              submitSamples(samples, true);
               return;
             }
-            // Different faces or too much movement between samples: start over
-            samples = [];
+            samples.length = 0;
             setProgress(0);
-            setMessage('Hold your face still, scanning again…');
+            setMessage('Keep your face steady. Scanning again…');
           }
 
-          await sleep(SAMPLE_GAP_MS);
+          await sleep(POLL_MS);
         }
       } catch (err) {
         stopCamera();
-        setError(err.name === 'NotAllowedError' ? 'Please allow camera permission' : 'Camera or face models failed to load');
+        setError(err.name === 'NotAllowedError' ? 'Please allow camera permission' : 'Could not start the camera or load face models');
         setPhase('error');
       }
     })();
@@ -176,13 +205,13 @@ export default function EnrollPage() {
       setError('Location is not supported in this browser');
       return;
     }
-    setMessage('Getting location…');
+    setMessage('Getting your location…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setCoords({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
         setPhase('scanning');
       },
-      () => setError('Location is required. Please allow location permission in your browser.'),
+      () => setError('Location is required. Please allow location permission.'),
       { enableHighAccuracy: true, timeout: 15000 }
     );
   }
@@ -193,31 +222,21 @@ export default function EnrollPage() {
       <div className="enroll-card">
         <h1>Face registration</h1>
 
-        {phase === 'checking' && <p className="muted">Checking…</p>}
+        {phase === 'checking' && <p className="muted">Checking link…</p>}
 
         {phase === 'invalid' && (
-          <p className="error">This link has expired or has already been used. Please request a new QR code from the admin.</p>
+          <p className="error">This link has expired or was already used. Ask your admin for a new QR.</p>
         )}
 
         {phase === 'identify' && (
           <form onSubmit={handleIdentify} style={{ display: 'grid', gap: 14 }}>
             <label>
               Employee ID
-              <input
-                value={form.employeeCode}
-                onChange={(e) => setForm({ ...form, employeeCode: e.target.value })}
-                required
-              />
+              <input value={form.employeeCode} onChange={(e) => setForm({ ...form, employeeCode: e.target.value })} required />
             </label>
             <label>
               Phone number
-              <input
-                type="tel"
-                maxLength={10}
-                value={form.phone}
-                onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                required
-              />
+              <input type="tel" maxLength={10} value={form.phone} onChange={(e) => setForm({ ...form, phone: e.target.value })} required />
             </label>
             <button>Continue</button>
           </form>
@@ -227,18 +246,14 @@ export default function EnrollPage() {
           <>
             <video ref={videoRef} muted playsInline />
             {countdown > 0 && <p className="countdown">{countdown}</p>}
-            {countdown === 0 && progress < SAMPLES && (
-              <p className="muted">Samples: {progress} / {SAMPLES}</p>
-            )}
+            {countdown === 0 && <p className="muted">Samples: {progress} / {SAMPLES} · Blink: {blinked ? 'OK' : 'pending'}</p>}
             <p className="muted">{message}</p>
           </>
         )}
 
         {phase === 'submitting' && <p className="muted">Saving…</p>}
 
-        {phase === 'done' && (
-          <p className="ok">Face registered successfully. You can close this page now.</p>
-        )}
+        {phase === 'done' && <p className="ok">Face registered. You can close this page.</p>}
 
         {phase === 'error' && error && <p className="error" role="alert">{error}</p>}
       </div>

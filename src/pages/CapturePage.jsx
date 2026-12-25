@@ -1,15 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
-import { loadFaceModels, captureDescriptor } from '../utils/faceApi.js';
+import { loadFaceModels, captureSample } from '../utils/faceApi.js';
 
 const SAMPLES = 3;
 const COUNTDOWN_SECONDS = 3;
-const SAMPLE_GAP_MS = 800;
+const POLL_MS = 200;             // how often the camera frame is checked
+const SAMPLE_GAP_MS = 800;       // minimum gap between descriptor samples
 const SCAN_TIMEOUT_MS = 60000;
 const MAX_DISTANCE_BETWEEN_SAMPLES = 0.4;
 
-// TEMPORARY: liveness (blink/head-turn) is not implemented yet.
-// Remove this override before production and add real liveness logic.
-const TEMP_LIVENESS_PASSED = true;
+// Blink detection thresholds (Eye Aspect Ratio). Tune these on real devices.
+const EAR_CLOSED = 0.21;         // below this = eyes closed
+const EAR_OPEN = 0.26;           // above this = eyes open again
 
 const styles = `
   body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f5; color: #152b2a; }
@@ -29,7 +30,7 @@ function distance(a, b) {
   return Math.sqrt(sum);
 }
 
-// All samples must belong to the same face: every pair must be close enough
+// All samples must belong to the same face
 function samplesConsistent(samples) {
   for (let i = 0; i < samples.length; i++) {
     for (let j = i + 1; j < samples.length; j++) {
@@ -50,6 +51,7 @@ export default function CapturePage() {
   const [status, setStatus] = useState('Starting camera…');
   const [countdown, setCountdown] = useState(0);
   const [progress, setProgress] = useState(0);
+  const [blinked, setBlinked] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
 
@@ -85,27 +87,52 @@ export default function CapturePage() {
         for (let s = COUNTDOWN_SECONDS; s > 0; s--) {
           if (cancelled) return;
           setCountdown(s);
-          setStatus('Hold your face in front of the camera and look straight ahead.');
+          setStatus('Look straight at the camera.');
           await sleep(1000);
         }
         setCountdown(0);
+        setStatus('Blink once to confirm you are live.');
 
         const startedAt = Date.now();
-        let samples = [];
+        const samples = [];
+        let lastSampleAt = 0;
+        let closedSeen = false;
+        let blinkDetected = false;
 
         while (!cancelled) {
           if (Date.now() - startedAt > SCAN_TIMEOUT_MS) {
-            return fail('Face not detected. Improve the lighting and try again.');
+            return fail(
+              blinkDetected
+                ? 'Face not detected consistently. Improve the lighting and try again.'
+                : 'No blink detected. Blink once and try again.'
+            );
           }
 
-          const d = await captureDescriptor(videoRef.current).catch(() => null);
-          if (d) {
-            samples.push(d);
-            setProgress(samples.length);
-            setStatus(`Capture ${samples.length} of ${SAMPLES}`);
+          const sample = await captureSample(videoRef.current).catch(() => null);
+
+          if (sample) {
+            // Blink = eyes closed, then open again
+            if (sample.ear < EAR_CLOSED) {
+              closedSeen = true;
+            } else if (sample.ear > EAR_OPEN && closedSeen) {
+              closedSeen = false;
+              if (!blinkDetected) {
+                blinkDetected = true;
+                setBlinked(true);
+                setStatus('Blink detected. Keep your face steady.');
+              }
+            }
+
+            // Descriptor samples are taken at a slower pace, so frames are spread out
+            const now = Date.now();
+            if (samples.length < SAMPLES && now - lastSampleAt >= SAMPLE_GAP_MS) {
+              samples.push(sample.descriptor);
+              lastSampleAt = now;
+              setProgress(samples.length);
+            }
           }
 
-          if (samples.length >= SAMPLES) {
+          if (samples.length >= SAMPLES && blinkDetected) {
             if (samplesConsistent(samples)) {
               const average = samples[0].map(
                 (_, i) => samples.reduce((sum, s) => sum + s[i], 0) / samples.length
@@ -113,15 +140,16 @@ export default function CapturePage() {
               stopCamera();
               setDone(true);
               setStatus('Face scan complete.');
-              sendToApp({ type: 'descriptor', descriptor: average, livenessPassed: TEMP_LIVENESS_PASSED });
+              sendToApp({ type: 'descriptor', descriptor: average, livenessPassed: true });
               return;
             }
-            samples = [];
+            // Samples do not match (different face or movement): start again
+            samples.length = 0;
             setProgress(0);
             setStatus('Keep your face steady. Scanning again…');
           }
 
-          await sleep(SAMPLE_GAP_MS);
+          await sleep(POLL_MS);
         }
       } catch (err) {
         fail(err.name === 'NotAllowedError' ? 'Please allow camera permission' : 'Could not start the camera or load face models');
@@ -139,7 +167,9 @@ export default function CapturePage() {
       <style>{styles}</style>
       <video ref={videoRef} muted playsInline />
       {countdown > 0 && <p className="countdown">{countdown}</p>}
-      {countdown === 0 && !done && !error && <p className="msg">Samples: {progress} / {SAMPLES}</p>}
+      {countdown === 0 && !done && !error && (
+        <p className="msg">Samples: {progress} / {SAMPLES} · Blink: {blinked ? 'OK' : 'pending'}</p>
+      )}
       <p className="msg">{status}</p>
       {done && <p className="ok">Face scan complete. Return to the app.</p>}
       {error && <p className="error" role="alert">{error}</p>}
