@@ -50,7 +50,7 @@ export default function EnrollQR({ employee, onClose, onSaved }) {
     createSession();
   }, []);
 
-  // Har 2 second par server se status poochte hain
+  // Poll the server for status every 2 seconds
   useEffect(() => {
     if (status !== 'waiting' || !session) return;
     const poll = setInterval(async () => {
@@ -62,13 +62,13 @@ export default function EnrollQR({ employee, onClose, onSaved }) {
         if (body.status === 'done') setStatus('done');
         else if (body.status !== 'waiting') setStatus('expired');
       } catch {
-        // Network glitch par agli poll par dobara try hoga
+        // On a network glitch, the next poll will retry
       }
     }, 2000);
     return () => clearInterval(poll);
   }, [status, session]);
 
-  // Countdown. Zero par QR apne-aap expire
+  // Countdown. QR expires automatically when it reaches zero
   useEffect(() => {
     if (status !== 'waiting') return;
     const tick = setInterval(() => setSecondsLeft((s) => Math.max(s - 1, 0)), 1000);
@@ -79,14 +79,14 @@ export default function EnrollQR({ employee, onClose, onSaved }) {
     if (status === 'waiting' && secondsLeft === 0) setStatus('expired');
   }, [secondsLeft, status]);
 
-  // Face save hone par thodi der baad modal band
+  // Close the modal shortly after the face is saved
   useEffect(() => {
     if (status !== 'done') return;
     const t = setTimeout(onSaved, 1500);
     return () => clearTimeout(t);
   }, [status]);
 
-  // Modal band hote hi waiting link cancel ho jaata hai
+  // Cancel the waiting link when the modal is closed
   async function handleClose() {
     if (session && status === 'waiting') {
       await fetch(`${API_URL}/admin/enrollments/${session.id}/cancel`, {
@@ -103,7 +103,7 @@ export default function EnrollQR({ employee, onClose, onSaved }) {
       <div className="enroll-box" onClick={(e) => e.stopPropagation()}>
         <h2>Face register: {employee.name}</h2>
 
-        {status === 'creating' && <p className="muted">QR bana rahe hain…</p>}
+        {status === 'creating' && <p className="muted">Creating QR…</p>}
 
         {status === 'waiting' && session && (
           <>
@@ -111,19 +111,19 @@ export default function EnrollQR({ employee, onClose, onSaved }) {
               <QRCodeSVG value={session.url} size={240} />
             </div>
             <p className="muted">
-              Employee ye QR apne phone se scan kare, apna Employee ID aur phone daale, aur camera par chehra dikhaye.
+              The employee should scan this QR with their phone, enter their Employee ID and phone number, and show their face to the camera.
             </p>
             <div className="timer">{secondsLeft}s</div>
           </>
         )}
 
-        {status === 'done' && <p className="ok">Face register ho gaya. Modal band ho raha hai…</p>}
+        {status === 'done' && <p className="ok">Face registered successfully. Closing modal…</p>}
 
         {status === 'expired' && (
           <>
-            <p className="error">QR expire ho gaya. Naya QR banayein.</p>
+            <p className="error">QR has expired. Please create a new one.</p>
             <div className="actions">
-              <button onClick={createSession}>Naya QR banayein</button>
+              <button onClick={createSession}>Create new QR</button>
             </div>
           </>
         )}
@@ -132,7 +132,7 @@ export default function EnrollQR({ employee, onClose, onSaved }) {
 
         {status !== 'done' && (
           <div className="actions">
-            <button className="secondary" onClick={handleClose}>Band karein</button>
+            <button className="secondary" onClick={handleClose}>Close</button>
           </div>
         )}
       </div>
