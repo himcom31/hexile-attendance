@@ -4,7 +4,10 @@ import { loadFaceModels, captureDescriptor } from '../utils/faceApi.js';
 
 const API_URL = import.meta.env.VITE_API_URL;
 const SAMPLES = 3;
+const COUNTDOWN_SECONDS = 3;
+const SAMPLE_GAP_MS = 800;
 const SCAN_TIMEOUT_MS = 60000;
+const MAX_DISTANCE_BETWEEN_SAMPLES = 0.4;
 
 const styles = `
   body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f5; color: #152b2a; }
@@ -14,11 +17,31 @@ const styles = `
   .enroll-card label { display: grid; gap: 6px; font-weight: 600; font-size: 0.9rem; }
   .enroll-card input { padding: 12px; font: inherit; border: 1px solid #9db3b0; border-radius: 6px; }
   .enroll-card button { padding: 12px; border: 0; border-radius: 6px; background: #123c3a; color: #fff; font: inherit; cursor: pointer; }
+  .enroll-card button:disabled { opacity: 0.6; cursor: default; }
   .enroll-card video { width: 100%; border-radius: 8px; background: #000; transform: scaleX(-1); }
+  .enroll-card .countdown { font-size: 2.5rem; font-weight: 700; color: #123c3a; text-align: center; margin: 0; }
   .enroll-card .muted { margin: 0; color: #6b7d7b; }
   .enroll-card .ok { margin: 0; color: #1d6b3a; font-weight: 600; }
   .enroll-card .error { margin: 0; color: #b3261e; }
 `;
+
+function distance(a, b) {
+  let sum = 0;
+  for (let i = 0; i < a.length; i++) sum += (a[i] - b[i]) ** 2;
+  return Math.sqrt(sum);
+}
+
+// All samples must belong to the same person: the distance between every pair must be within the limit
+function samplesConsistent(samples) {
+  for (let i = 0; i < samples.length; i++) {
+    for (let j = i + 1; j < samples.length; j++) {
+      if (distance(samples[i], samples[j]) > MAX_DISTANCE_BETWEEN_SAMPLES) return false;
+    }
+  }
+  return true;
+}
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 export default function EnrollPage() {
   const { token } = useParams();
@@ -29,6 +52,8 @@ export default function EnrollPage() {
   const [form, setForm] = useState({ employeeCode: '', phone: '' });
   const [coords, setCoords] = useState(null);
   const [message, setMessage] = useState('');
+  const [countdown, setCountdown] = useState(0);
+  const [progress, setProgress] = useState(0);
   const [error, setError] = useState('');
 
   function stopCamera() {
@@ -70,17 +95,14 @@ export default function EnrollPage() {
     }
   }
 
-  // Scanning: camera on, samples are captured automatically once a face is detected
+  // Scanning: camera opens right away, samples are taken after the countdown
   useEffect(() => {
     if (phase !== 'scanning') return;
     let cancelled = false;
-    let timer;
-    const samples = [];
-    const startedAt = Date.now();
 
     (async () => {
       try {
-        await loadFaceModels();
+        setMessage('Starting camera…');
         const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
@@ -89,29 +111,53 @@ export default function EnrollPage() {
         streamRef.current = stream;
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
-        setMessage('Keep your face in front of the camera. Capture will happen automatically.');
 
-        const tick = async () => {
+        setMessage('Loading face models…');
+        await loadFaceModels();
+        if (cancelled) return;
+
+        // Countdown: time for the employee to position their face correctly
+        for (let s = COUNTDOWN_SECONDS; s > 0; s--) {
           if (cancelled) return;
+          setCountdown(s);
+          setMessage('Keep your face in front of the camera and look straight ahead.');
+          await sleep(1000);
+        }
+        setCountdown(0);
+
+        const startedAt = Date.now();
+        let samples = [];
+
+        while (!cancelled) {
           if (Date.now() - startedAt > SCAN_TIMEOUT_MS) {
             stopCamera();
             setError('Face not detected. Improve the lighting and try again.');
             setPhase('error');
             return;
           }
+
           const d = await captureDescriptor(videoRef.current).catch(() => null);
           if (d) {
             samples.push(d);
+            setProgress(samples.length);
             setMessage(`Capture ${samples.length} of ${SAMPLES}`);
           }
+
           if (samples.length >= SAMPLES) {
-            submitSamples(samples);
-            return;
+            if (samplesConsistent(samples)) {
+              submitSamples(samples);
+              return;
+            }
+            // Different faces or too much movement between samples: start over
+            samples = [];
+            setProgress(0);
+            setMessage('Hold your face still, scanning again…');
           }
-          timer = setTimeout(tick, 500);
-        };
-        tick();
+
+          await sleep(SAMPLE_GAP_MS);
+        }
       } catch (err) {
+        stopCamera();
         setError(err.name === 'NotAllowedError' ? 'Please allow camera permission' : 'Camera or face models failed to load');
         setPhase('error');
       }
@@ -119,7 +165,6 @@ export default function EnrollPage() {
 
     return () => {
       cancelled = true;
-      clearTimeout(timer);
       stopCamera();
     };
   }, [phase]);
@@ -181,6 +226,10 @@ export default function EnrollPage() {
         {phase === 'scanning' && (
           <>
             <video ref={videoRef} muted playsInline />
+            {countdown > 0 && <p className="countdown">{countdown}</p>}
+            {countdown === 0 && progress < SAMPLES && (
+              <p className="muted">Samples: {progress} / {SAMPLES}</p>
+            )}
             <p className="muted">{message}</p>
           </>
         )}
