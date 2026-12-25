@@ -3,14 +3,16 @@ import { loadFaceModels, captureSample } from '../utils/faceApi.js';
 
 const SAMPLES = 3;
 const COUNTDOWN_SECONDS = 3;
-const POLL_MS = 200;             // how often the camera frame is checked
-const SAMPLE_GAP_MS = 800;       // minimum gap between descriptor samples
+const POLL_MS = 150;               // how often a camera frame is checked
+const SAMPLE_GAP_MS = 800;         // minimum gap between descriptor samples
 const SCAN_TIMEOUT_MS = 60000;
 const MAX_DISTANCE_BETWEEN_SAMPLES = 0.4;
 
-// Blink detection thresholds (Eye Aspect Ratio). Tune these on real devices.
-const EAR_CLOSED = 0.21;         // below this = eyes closed
-const EAR_OPEN = 0.26;           // above this = eyes open again
+// Blink detection uses a baseline measured from your own open eyes.
+// closed when EAR < baseline * CLOSE_RATIO, reopened when EAR > baseline * OPEN_RATIO.
+const CLOSE_RATIO = 0.75;
+const OPEN_RATIO = 0.9;
+const WARMUP_FRAMES = 5;           // frames used to learn the open-eye baseline
 
 const styles = `
   body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f5; color: #152b2a; }
@@ -18,6 +20,7 @@ const styles = `
   .capture-page video { width: 100%; max-width: 480px; border-radius: 12px; background: #111; transform: scaleX(-1); }
   .capture-page .countdown { font-size: 3rem; font-weight: 700; margin: 0; color: #123c3a; }
   .capture-page .msg { margin: 0; text-align: center; font-size: 1rem; }
+  .capture-page .debug { margin: 0; text-align: center; font-size: 0.85rem; color: #6b7d7b; font-family: monospace; }
   .capture-page .error { color: #b3261e; text-align: center; }
   .capture-page .ok { color: #1d6b3a; text-align: center; font-weight: 600; }
 `;
@@ -51,6 +54,7 @@ export default function CapturePage() {
   const [status, setStatus] = useState('Starting camera…');
   const [countdown, setCountdown] = useState(0);
   const [progress, setProgress] = useState(0);
+  const [debug, setDebug] = useState('');
   const [blinked, setBlinked] = useState(false);
   const [error, setError] = useState('');
   const [done, setDone] = useState(false);
@@ -96,6 +100,8 @@ export default function CapturePage() {
         const startedAt = Date.now();
         const samples = [];
         let lastSampleAt = 0;
+        let frames = 0;
+        let baseline = null;       // open-eye EAR (running average)
         let closedSeen = false;
         let blinkDetected = false;
 
@@ -104,26 +110,39 @@ export default function CapturePage() {
             return fail(
               blinkDetected
                 ? 'Face not detected consistently. Improve the lighting and try again.'
-                : 'No blink detected. Blink once and try again.'
+                : 'No blink detected. Blink once clearly and try again.'
             );
           }
 
           const sample = await captureSample(videoRef.current).catch(() => null);
 
           if (sample) {
-            // Blink = eyes closed, then open again
-            if (sample.ear < EAR_CLOSED) {
-              closedSeen = true;
-            } else if (sample.ear > EAR_OPEN && closedSeen) {
-              closedSeen = false;
-              if (!blinkDetected) {
-                blinkDetected = true;
-                setBlinked(true);
-                setStatus('Blink detected. Keep your face steady.');
+            const ear = sample.ear;
+            frames++;
+
+            // Learn the open-eye baseline during warm-up and while eyes are open
+            if (baseline === null) {
+              baseline = ear;
+            } else if (!closedSeen && ear >= baseline * CLOSE_RATIO) {
+              baseline = baseline * 0.9 + ear * 0.1;
+            }
+
+            if (frames > WARMUP_FRAMES && baseline !== null) {
+              if (!closedSeen && ear < baseline * CLOSE_RATIO) {
+                closedSeen = true;               // eyes closed
+              } else if (closedSeen && ear > baseline * OPEN_RATIO) {
+                closedSeen = false;              // eyes open again = one blink
+                if (!blinkDetected) {
+                  blinkDetected = true;
+                  setBlinked(true);
+                  setStatus('Blink detected. Keep your face steady.');
+                }
               }
             }
 
-            // Descriptor samples are taken at a slower pace, so frames are spread out
+            setDebug(`EAR ${ear.toFixed(3)} · open ${baseline ? baseline.toFixed(3) : '-'}`);
+
+            // Descriptor samples at a slower pace, so frames are spread out
             const now = Date.now();
             if (samples.length < SAMPLES && now - lastSampleAt >= SAMPLE_GAP_MS) {
               samples.push(sample.descriptor);
@@ -170,6 +189,7 @@ export default function CapturePage() {
       {countdown === 0 && !done && !error && (
         <p className="msg">Samples: {progress} / {SAMPLES} · Blink: {blinked ? 'OK' : 'pending'}</p>
       )}
+      {countdown === 0 && !done && !error && <p className="debug">{debug}</p>}
       <p className="msg">{status}</p>
       {done && <p className="ok">Face scan complete. Return to the app.</p>}
       {error && <p className="error" role="alert">{error}</p>}
