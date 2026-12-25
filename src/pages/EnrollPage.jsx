@@ -70,7 +70,7 @@ export default function EnrollPage() {
     }
   }
 
-  // Scanning: camera on, face milte hi apne-aap samples lega
+  // Scanning: camera on, samples are captured automatically once a face is detected
   useEffect(() => {
     if (phase !== 'scanning') return;
     let cancelled = false;
@@ -89,13 +89,13 @@ export default function EnrollPage() {
         streamRef.current = stream;
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
-        setMessage('Chehra camera ke saamne rakhein. Capture apne-aap hoga.');
+        setMessage('Keep your face in front of the camera. Capture will happen automatically.');
 
         const tick = async () => {
           if (cancelled) return;
           if (Date.now() - startedAt > SCAN_TIMEOUT_MS) {
             stopCamera();
-            setError('Chehra nahi mila. Roshni badhakar dobara try karein.');
+            setError('Face not detected. Improve the lighting and try again.');
             setPhase('error');
             return;
           }
@@ -112,7 +112,7 @@ export default function EnrollPage() {
         };
         tick();
       } catch (err) {
-        setError(err.name === 'NotAllowedError' ? 'Camera ki permission dein' : 'Camera ya face models load nahi hue');
+        setError(err.name === 'NotAllowedError' ? 'Please allow camera permission' : 'Camera or face models failed to load');
         setPhase('error');
       }
     })();
@@ -128,16 +128,16 @@ export default function EnrollPage() {
     e.preventDefault();
     setError('');
     if (!navigator.geolocation) {
-      setError('Is browser mein location support nahi hai');
+      setError('Location is not supported in this browser');
       return;
     }
-    setMessage('Location le rahe hain…');
+    setMessage('Getting location…');
     navigator.geolocation.getCurrentPosition(
       (pos) => {
         setCoords({ latitude: pos.coords.latitude, longitude: pos.coords.longitude });
         setPhase('scanning');
       },
-      () => setError('Location chahiye. Browser mein permission dein.'),
+      () => setError('Location is required. Please allow location permission in your browser.'),
       { enableHighAccuracy: true, timeout: 15000 }
     );
   }
@@ -148,10 +148,10 @@ export default function EnrollPage() {
       <div className="enroll-card">
         <h1>Face registration</h1>
 
-        {phase === 'checking' && <p className="muted">Check ho raha hai…</p>}
+        {phase === 'checking' && <p className="muted">Checking…</p>}
 
         {phase === 'invalid' && (
-          <p className="error">Ye link expire ho chuka hai ya use ho chuka hai. Admin se naya QR maangein.</p>
+          <p className="error">This link has expired or has already been used. Please request a new QR code from the admin.</p>
         )}
 
         {phase === 'identify' && (
@@ -174,7 +174,7 @@ export default function EnrollPage() {
                 required
               />
             </label>
-            <button>Aage badhein</button>
+            <button>Continue</button>
           </form>
         )}
 
@@ -185,10 +185,10 @@ export default function EnrollPage() {
           </>
         )}
 
-        {phase === 'submitting' && <p className="muted">Save ho raha hai…</p>}
+        {phase === 'submitting' && <p className="muted">Saving…</p>}
 
         {phase === 'done' && (
-          <p className="ok">Face register ho gaya. Aap ab ye page band kar sakte hain.</p>
+          <p className="ok">Face registered successfully. You can close this page now.</p>
         )}
 
         {phase === 'error' && error && <p className="error" role="alert">{error}</p>}

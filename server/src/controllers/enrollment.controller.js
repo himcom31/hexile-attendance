@@ -4,7 +4,7 @@ import * as Enrollment from '../models/enrollment.model.js';
 import { getOffice } from '../models/office.model.js';
 import { distanceMeters } from '../utils/geo.js';
 
-const TTL_SECONDS = 120;
+const TTL_SECONDS = 240;
 const PUBLIC_APP_URL = process.env.PUBLIC_APP_URL || 'http://localhost:5173';
 const hash = (token) => crypto.createHash('sha256').update(token).digest('hex');
 const EXPIRED_MSG = 'Link expire ho chuka hai ya use ho chuka hai';
