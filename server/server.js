@@ -12,7 +12,7 @@ import attendanceRoutes from './src/routes/attendance.routes.js';
 import employeeAppRoutes from './src/routes/employeeApp.routes.js';
 import dashboardRoutes from './src/routes/dashboard.routes.js';
 import reportRoutes from './src/routes/report.routes.js';
-// import enrollmentRoutes from './src/routes/enrollment.routes.js';
+import enrollmentRoutes from './src/routes/enrollment.routes.js';
 import enrollmentPublicRoutes from './src/routes/enrollmentPublic.routes.js';
 import leaveRoutes from './src/routes/leave.routes.js';
 import attendanceCorrectionRoutes from './src/routes/attendanceCorrection.routes.js';
@@ -43,7 +43,7 @@ app.use('/api/admin/dashboard', dashboardRoutes);
 app.use('/api/admin/leaves', leaveRoutes);
 app.use('/api/admin/corrections', attendanceCorrectionRoutes);
 app.use('/api/admin/reports', reportRoutes);
-// app.use('/api/admin/enrollments', enrollmentRoutes);
+app.use('/api/admin/enrollments', enrollmentRoutes);
 
 // Employee phone enrollment (QR se khulta hai, login nahi)
 app.use('/api/enroll', enrollmentPublicRoutes);
