@@ -1,4 +1,4 @@
-import { db } from '../config/db.js';
+import { db } from '../../config/db.js';
 
 export async function findByDate(date, department) {
   const [rows] = await db.execute(
