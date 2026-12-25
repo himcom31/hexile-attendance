@@ -159,3 +159,7 @@ export async function decide(req, res) {
     conn.release();
   }
 }
+
+export async function mine(req, res) {
+  res.json(await Correction.findByEmployee(req.employee.id));
+}

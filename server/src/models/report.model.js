@@ -17,6 +17,8 @@ export async function attendanceBetween(from, to) {
     `SELECT employee_id AS employeeId,
             DATE_FORMAT(work_date, '%Y-%m-%d') AS workDate,
             status,
+            DATE_FORMAT(check_in, '%H:%i') AS checkIn,
+            DATE_FORMAT(check_out, '%H:%i') AS checkOut,
             TIMESTAMPDIFF(MINUTE, check_in, check_out) AS workedMinutes
      FROM attendance
      WHERE work_date BETWEEN ? AND ?`,

@@ -27,6 +27,23 @@ export async function findAll(status) {
   return rows;
 }
 
+export async function findByEmployee(employeeId) {
+  const [rows] = await db.execute(
+    `SELECT id,
+            DATE_FORMAT(work_date, '%Y-%m-%d') AS workDate,
+            DATE_FORMAT(requested_check_in, '%H:%i') AS checkIn,
+            DATE_FORMAT(requested_check_out, '%H:%i') AS checkOut,
+            reason, status, admin_note AS adminNote,
+            DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS createdAt,
+            DATE_FORMAT(decided_at, '%Y-%m-%d %H:%i') AS decidedAt
+     FROM attendance_corrections
+     WHERE employee_id = ?
+     ORDER BY created_at DESC`,
+    [employeeId]
+  );
+  return rows;
+}
+
 // ---------- Transaction helpers (conn se chalte hain) ----------
 
 export async function lock(conn, id) {
