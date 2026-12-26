@@ -7,21 +7,21 @@ import { istNow, toMinutes } from '../utils/time.js';
 import { distanceMeters } from '../utils/geo.js';
 import { weekdayOf } from '../utils/dayType.js';
 
-// Face distance ka limit. Chhota number = zyada strict. Test ke baad adjust karein.
+// Face distance limit. Smaller = stricter. Tune after real-device testing.
 const FACE_MATCH_THRESHOLD = 0.5;
 
 const fail = (status, message) => ({ ok: false, status, message });
 
-// 128 numbers ke do face descriptors ke beech Euclidean distance
+// Euclidean distance between two 128-number face descriptors
 function faceDistance(a, b) {
   let sum = 0;
   for (let i = 0; i < a.length; i++) sum += (a[i] - b[i]) ** 2;
   return Math.sqrt(sum);
 }
 
-// Check-in aur check-out dono ke liye: location, radius, face match, aur optional mock/liveness checks
+// Shared checks for check-in and check-out: location, radius, face match, mock GPS
 async function verifyPunch(req) {
-  const { latitude, longitude, descriptor, isMock = false, livenessPassed = false } = req.body ?? {};
+  const { latitude, longitude, descriptor, isMock = false } = req.body ?? {};
 
   if (!Number.isFinite(latitude) || !Number.isFinite(longitude)) {
     return fail(400, 'Location is required');
@@ -30,14 +30,9 @@ async function verifyPunch(req) {
     return fail(400, 'Face scan is required');
   }
 
-  // Mock location par block (policy: chahein to ise hata dein)
+  // Mock GPS is blocked (remove this block if you only want to log it)
   if (Boolean(isMock)) {
-    return fail(403, 'Mock location allowed nahi hai. Real GPS on karke try karein.');
-  }
-
-  // Liveness check pass na ho to block (app mein blink check ready hone ke baad hi on karein)
-  if (!Boolean(livenessPassed)) {
-    return fail(403, 'Liveness check pass karein (aankh jhapkayein)');
+    return fail(403, 'Mock location is not allowed. Turn off mock GPS and try again.');
   }
 
   const employee = await Employee.findById(req.employee.id);
@@ -65,7 +60,7 @@ async function verifyPunch(req) {
     distance,
     faceDistance: Number(score.toFixed(4)),
     isMock: Boolean(isMock),
-    livenessPassed: Boolean(livenessPassed),
+    livenessPassed: false,
   };
 }
 
@@ -82,7 +77,7 @@ export async function checkIn(req, res) {
   const employee = verified.employee;
 
   if (employee.joiningDate && now.date < employee.joiningDate) {
-    return res.status(403).json({ message: 'Aapki joining date abhi aayi nahi hai' });
+    return res.status(403).json({ message: 'Your joining date has not started yet' });
   }
 
   if (await Attendance.findToday(employee.id, now.date)) {
@@ -95,7 +90,7 @@ export async function checkIn(req, res) {
   const holiday = await Holiday.isHoliday(now.date);
   const weeklyOff = shift.weeklyOffDays.includes(weekdayOf(now.date));
   if (holiday || weeklyOff) {
-    return res.status(403).json({ message: 'Aaj holiday ya weekly off hai, check-in ki zaroorat nahi' });
+    return res.status(403).json({ message: 'Today is a holiday or weekly off. Check-in is not needed.' });
   }
 
   const late = now.minutes > toMinutes(shift.checkInTime) + shift.graceMinutes;
@@ -130,7 +125,7 @@ export async function checkOut(req, res) {
 
   const now = istNow();
   const row = await Attendance.findToday(verified.employee.id, now.date);
-  if (!row) return res.status(400).json({ message: 'Check-in first' });
+  if (!row) return res.status(400).json({ message: 'Check in first' });
   if (row.checkOut) return res.status(409).json({ message: 'You have already checked out today' });
 
   await Attendance.updateCheckOut(row.id, {
@@ -141,7 +136,7 @@ export async function checkOut(req, res) {
     faceDistance: verified.faceDistance,
   });
 
-  // Dono times IST wall clock hain, isliye UTC ki tarah parse karke difference nikal sakte hain
+  // Both times are IST wall clock, so parsing them as UTC gives the correct difference
   const worked = Math.round(
     (new Date(now.stamp.replace(' ', 'T') + 'Z') - new Date(row.checkIn.replace(' ', 'T') + 'Z')) / 60000
   );

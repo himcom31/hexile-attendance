@@ -50,16 +50,11 @@ export async function check(req, res) {
 }
 
 export async function submit(req, res) {
-  const { employeeCode, phone, latitude, longitude, descriptor, livenessPassed } = req.body ?? {};
+  const { employeeCode, phone, latitude, longitude, descriptor } = req.body ?? {};
 
   const session = await Enrollment.findByHash(hash(req.params.token));
   if (!session || session.status !== 'waiting' || !session.valid) {
     return res.status(410).json({ message: EXPIRED_MSG });
-  }
-
-  // Liveness: the page must confirm a blink. Checked before anything is saved.
-  if (livenessPassed !== true) {
-    return res.status(403).json({ message: 'Blink check required. Please blink and try again.' });
   }
 
   // The QR belongs to one employee: ID and phone must match
