@@ -2,20 +2,29 @@ import { useEffect, useRef, useState } from 'react';
 import { loadFaceModels, captureDescriptor } from '../utils/faceApi.js';
 
 const SAMPLES = 3;
-const COUNTDOWN_SECONDS = 3;
-const SAMPLE_GAP_MS = 500;
-const SCAN_TIMEOUT_MS = 60000;
+const SAMPLE_GAP_MS = 250;
 const MAX_DISTANCE_BETWEEN_SAMPLES = 0.4;
+const SCAN_TIMEOUT_MS = 20000;
 
 const styles = `
-  body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f5; color: #152b2a; }
-  .capture-page { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; padding: 12px; box-sizing: border-box; }
-  .capture-page video { width: 100%; max-width: 480px; border-radius: 12px; background: #111; transform: scaleX(-1); }
-  .capture-page .countdown { font-size: 3rem; font-weight: 700; margin: 0; color: #123c3a; }
-  .capture-page .msg { margin: 0; text-align: center; font-size: 1.05rem; font-weight: 600; }
-  .capture-page .sub { margin: 0; text-align: center; font-size: 0.9rem; color: #6b7d7b; }
-  .capture-page .error { color: #b3261e; text-align: center; }
-  .capture-page .ok { color: #1d6b3a; text-align: center; font-weight: 600; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, -apple-system, sans-serif; background: #0d2624; color: #f3f6f5; }
+  .cp { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px; padding: 20px; }
+  .cp-ring { position: relative; width: min(280px, 72vw); aspect-ratio: 1; border-radius: 50%; padding: 6px;
+    background: conic-gradient(#f0b44c var(--progress, 0%), rgba(255,255,255,0.12) 0);
+    transition: background 0.4s ease; }
+  .cp-ring.found { background: conic-gradient(#2fbf71 var(--progress, 0%), rgba(255,255,255,0.12) 0); }
+  .cp-ring.done { background: #2fbf71; }
+  .cp-face { width: 100%; height: 100%; border-radius: 50%; overflow: hidden; background: #000; }
+  .cp-face video { width: 100%; height: 100%; object-fit: cover; transform: scaleX(-1); display: block; }
+  .cp-title { margin: 0; font-size: 1.15rem; font-weight: 700; text-align: center; }
+  .cp-sub { margin: 0; font-size: 0.92rem; color: #a9c2be; text-align: center; min-height: 1.2em; }
+  .cp-dots { display: flex; gap: 10px; }
+  .cp-dot { width: 12px; height: 12px; border-radius: 50%; background: rgba(255,255,255,0.18); transition: background 0.3s ease, transform 0.3s ease; }
+  .cp-dot.on { background: #f0b44c; transform: scale(1.15); }
+  .cp-dot.ok { background: #2fbf71; }
+  .cp-error { color: #ffb4ab; text-align: center; margin: 0; font-weight: 600; }
+  .cp-btn { padding: 12px 22px; border: 0; border-radius: 999px; background: #f0b44c; color: #0d2624; font-weight: 700; font-size: 1rem; cursor: pointer; }
 `;
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -26,7 +35,7 @@ function distance(a, b) {
   return Math.sqrt(sum);
 }
 
-// All samples must belong to the same face
+// Every pair of samples must be close, so all samples come from the same face
 function samplesConsistent(samples) {
   for (let i = 0; i < samples.length; i++) {
     for (let j = i + 1; j < samples.length; j++) {
@@ -36,7 +45,11 @@ function samplesConsistent(samples) {
   return true;
 }
 
-// Sends a message to the React Native app (WebView). In a normal browser this does nothing.
+function averageOf(samples) {
+  return samples[0].map((_, i) => samples.reduce((sum, s) => sum + s[i], 0) / samples.length);
+}
+
+// Sends a message to the React Native app (WebView). Does nothing in a normal browser.
 function sendToApp(payload) {
   window.ReactNativeWebView?.postMessage(JSON.stringify(payload));
 }
@@ -44,8 +57,9 @@ function sendToApp(payload) {
 export default function CapturePage() {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
-  const [message, setMessage] = useState('Starting camera…');
-  const [countdown, setCountdown] = useState(0);
+  const [status, setStatus] = useState('Starting camera…');
+  const [hint, setHint] = useState('Position your face inside the circle');
+  const [found, setFound] = useState(false);
   const [progress, setProgress] = useState(0);
   const [done, setDone] = useState(false);
   const [error, setError] = useState('');
@@ -64,9 +78,10 @@ export default function CapturePage() {
   useEffect(() => {
     let cancelled = false;
 
-    (async () => {
-      try {
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+    // Camera and models load in parallel to save time
+    const cameraReady = navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } } })
+      .then(async (stream) => {
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -74,54 +89,60 @@ export default function CapturePage() {
         streamRef.current = stream;
         videoRef.current.srcObject = stream;
         await videoRef.current.play();
+      });
 
-        setMessage('Loading face models…');
-        await loadFaceModels();
+    (async () => {
+      try {
+        await Promise.all([cameraReady, loadFaceModels()]);
         if (cancelled) return;
 
-        for (let s = COUNTDOWN_SECONDS; s > 0; s--) {
-          if (cancelled) return;
-          setCountdown(s);
-          setMessage('Look straight at the camera');
-          await sleep(1000);
-        }
-        setCountdown(0);
+        setStatus('Look at the camera');
 
-        const startedAt = Date.now();
-        let samples = [];
-
+        // Collect samples, then check consistency. Restart if they differ.
         while (!cancelled) {
-          if (Date.now() - startedAt > SCAN_TIMEOUT_MS) {
-            return fail('Face not detected. Improve the lighting and try again.');
-          }
+          const samples = [];
+          const deadline = Date.now() + SCAN_TIMEOUT_MS;
 
-          const d = await captureDescriptor(videoRef.current).catch(() => null);
-          if (d) {
+          while (samples.length < SAMPLES && !cancelled) {
+            if (Date.now() > deadline) {
+              throw new Error('Face not detected. Improve the lighting and try again.');
+            }
+
+            const d = await captureDescriptor(videoRef.current).catch(() => null);
+            if (!d) {
+              setFound(false);
+              setHint('Move your face into the circle');
+              continue;
+            }
+
+            setFound(true);
+            setHint('Hold still');
             samples.push(d);
             setProgress(samples.length);
-            setMessage(`Capturing ${samples.length} of ${SAMPLES}…`);
+            await sleep(SAMPLE_GAP_MS);
           }
 
-          if (samples.length >= SAMPLES) {
-            if (samplesConsistent(samples)) {
-              const average = samples[0].map(
-                (_, i) => samples.reduce((sum, s) => sum + s[i], 0) / samples.length
-              );
-              stopCamera();
-              setDone(true);
-              setMessage('Face scan complete');
-              sendToApp({ type: 'descriptor', descriptor: average });
-              return;
-            }
-            samples = [];
-            setProgress(0);
-            setMessage('Samples did not match. Hold still and try again…');
+          if (cancelled) return;
+
+          if (samplesConsistent(samples)) {
+            const average = averageOf(samples);
+            stopCamera();
+            setDone(true);
+            setStatus('Verified');
+            setHint('You can return to the app');
+            sendToApp({ type: 'descriptor', descriptor: average });
+            return;
           }
 
-          await sleep(SAMPLE_GAP_MS);
+          setProgress(0);
+          setHint('Movement detected. Hold still and try again');
         }
       } catch (err) {
-        fail(err.name === 'NotAllowedError' ? 'Please allow camera permission' : 'Could not start the camera or load face models');
+        fail(
+          err.name === 'NotAllowedError'
+            ? 'Please allow camera permission'
+            : err.message || 'Could not start the camera'
+        );
       }
     })();
 
@@ -131,15 +152,37 @@ export default function CapturePage() {
     };
   }, []);
 
+  const ringClass = done ? 'cp-ring done' : found ? 'cp-ring found' : 'cp-ring';
+  const percent = Math.round((progress / SAMPLES) * 100);
+
   return (
-    <div className="capture-page">
+    <div className="cp">
       <style>{styles}</style>
-      <video ref={videoRef} muted playsInline />
-      {countdown > 0 && <p className="countdown">{countdown}</p>}
-      <p className="msg">{message}</p>
-      {countdown === 0 && !done && !error && <p className="sub">Samples: {progress} / {SAMPLES}</p>}
-      {done && <p className="ok">Face scan complete. Return to the app.</p>}
-      {error && <p className="error" role="alert">{error}</p>}
+
+      <div className={ringClass} style={{ '--progress': `${done ? 100 : percent}%` }}>
+        <div className="cp-face">
+          <video ref={videoRef} muted playsInline />
+        </div>
+      </div>
+
+      <p className="cp-title">{done ? 'Face verified' : status}</p>
+      <p className="cp-sub">{error ? '' : hint}</p>
+
+      <div className="cp-dots" aria-label={`Progress ${progress} of ${SAMPLES}`}>
+        {Array.from({ length: SAMPLES }).map((_, i) => (
+          <span
+            key={i}
+            className={`cp-dot ${done || i < progress ? (done ? 'ok' : 'on') : ''}`}
+          />
+        ))}
+      </div>
+
+      {error && (
+        <>
+          <p className="cp-error" role="alert">{error}</p>
+          <button className="cp-btn" onClick={() => window.location.reload()}>Try again</button>
+        </>
+      )}
     </div>
   );
 }

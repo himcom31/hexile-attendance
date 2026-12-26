@@ -1,18 +1,12 @@
 import { useEffect, useRef, useState } from 'react';
 import { useParams } from 'react-router-dom';
-import { loadFaceModels, captureSample } from '../utils/faceApi.js';
+import { loadFaceModels, captureDescriptor } from '../utils/faceApi.js';
 
 const API_URL = import.meta.env.VITE_API_URL;
 const SAMPLES = 3;
-const COUNTDOWN_SECONDS = 3;
-const POLL_MS = 200;
-const SAMPLE_GAP_MS = 800;
-const SCAN_TIMEOUT_MS = 60000;
+const SAMPLE_GAP_MS = 250;
 const MAX_DISTANCE_BETWEEN_SAMPLES = 0.4;
-
-// Blink thresholds (Eye Aspect Ratio). Tune on real devices.
-const EAR_CLOSED = 0.21;
-const EAR_OPEN = 0.26;
+const SCAN_TIMEOUT_MS = 30000;
 
 const styles = `
   body { margin: 0; font-family: system-ui, sans-serif; background: #f3f6f5; color: #152b2a; }
@@ -22,9 +16,7 @@ const styles = `
   .enroll-card label { display: grid; gap: 6px; font-weight: 600; font-size: 0.9rem; }
   .enroll-card input { padding: 12px; font: inherit; border: 1px solid #9db3b0; border-radius: 6px; }
   .enroll-card button { padding: 12px; border: 0; border-radius: 6px; background: #123c3a; color: #fff; font: inherit; cursor: pointer; }
-  .enroll-card button:disabled { opacity: 0.6; cursor: default; }
   .enroll-card video { width: 100%; border-radius: 8px; background: #000; transform: scaleX(-1); }
-  .enroll-card .countdown { font-size: 2.5rem; font-weight: 700; color: #123c3a; text-align: center; margin: 0; }
   .enroll-card .muted { margin: 0; color: #6b7d7b; }
   .enroll-card .ok { margin: 0; color: #1d6b3a; font-weight: 600; }
   .enroll-card .error { margin: 0; color: #b3261e; }
@@ -56,9 +48,7 @@ export default function EnrollPage() {
   const [form, setForm] = useState({ employeeCode: '', phone: '' });
   const [coords, setCoords] = useState(null);
   const [message, setMessage] = useState('');
-  const [countdown, setCountdown] = useState(0);
   const [progress, setProgress] = useState(0);
-  const [blinked, setBlinked] = useState(false);
   const [error, setError] = useState('');
 
   function stopCamera() {
@@ -74,7 +64,7 @@ export default function EnrollPage() {
     return stopCamera;
   }, [token]);
 
-  async function submitSamples(samples, livenessPassed) {
+  async function submitSamples(samples) {
     setPhase('submitting');
     const average = samples[0].map((_, i) => samples.reduce((sum, s) => sum + s[i], 0) / samples.length);
     try {
@@ -87,7 +77,6 @@ export default function EnrollPage() {
           latitude: coords.latitude,
           longitude: coords.longitude,
           descriptor: average,
-          livenessPassed,
         }),
       });
       const body = await res.json();
@@ -101,7 +90,7 @@ export default function EnrollPage() {
     }
   }
 
-  // Scanning: camera on, blink, then 3 consistent samples
+  // Scanning: camera on, models load, then 3 consistent samples
   useEffect(() => {
     if (phase !== 'scanning') return;
     let cancelled = false;
@@ -109,7 +98,9 @@ export default function EnrollPage() {
     (async () => {
       try {
         setMessage('Starting camera…');
-        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' } });
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+        });
         if (cancelled) {
           stream.getTracks().forEach((t) => t.stop());
           return;
@@ -122,72 +113,39 @@ export default function EnrollPage() {
         await loadFaceModels();
         if (cancelled) return;
 
-        for (let s = COUNTDOWN_SECONDS; s > 0; s--) {
-          if (cancelled) return;
-          setCountdown(s);
-          setMessage('Look straight at the camera.');
-          await sleep(1000);
-        }
-        setCountdown(0);
-        setMessage('Blink once to confirm you are live.');
-
-        const startedAt = Date.now();
-        const samples = [];
-        let lastSampleAt = 0;
-        let closedSeen = false;
-        let blinkDetected = false;
+        setMessage('Look at the camera. Hold still.');
+        const deadline = Date.now() + SCAN_TIMEOUT_MS;
 
         while (!cancelled) {
-          if (Date.now() - startedAt > SCAN_TIMEOUT_MS) {
-            stopCamera();
-            setError(
-              blinkDetected
-                ? 'Face not detected consistently. Improve the lighting and try again.'
-                : 'No blink detected. Start a new QR and try again.'
-            );
-            setPhase('error');
+          const samples = [];
+
+          while (samples.length < SAMPLES && !cancelled) {
+            if (Date.now() > deadline) {
+              throw new Error('Face not detected. Improve the lighting and try again.');
+            }
+            const d = await captureDescriptor(videoRef.current).catch(() => null);
+            if (!d) {
+              setMessage('Move your face into the frame');
+              continue;
+            }
+            samples.push(d);
+            setProgress(samples.length);
+            setMessage(`Capturing ${samples.length} of ${SAMPLES}…`);
+            await sleep(SAMPLE_GAP_MS);
+          }
+
+          if (cancelled) return;
+
+          if (samplesConsistent(samples)) {
+            submitSamples(samples);
             return;
           }
-
-          const sample = await captureSample(videoRef.current).catch(() => null);
-
-          if (sample) {
-            if (sample.ear < EAR_CLOSED) {
-              closedSeen = true;
-            } else if (sample.ear > EAR_OPEN && closedSeen) {
-              closedSeen = false;
-              if (!blinkDetected) {
-                blinkDetected = true;
-                setBlinked(true);
-                setMessage('Blink detected. Keep your face steady.');
-              }
-            }
-
-            const now = Date.now();
-            if (samples.length < SAMPLES && now - lastSampleAt >= SAMPLE_GAP_MS) {
-              samples.push(sample.descriptor);
-              lastSampleAt = now;
-              setProgress(samples.length);
-            }
-          }
-
-          if (samples.length >= SAMPLES && blinkDetected) {
-            if (samplesConsistent(samples)) {
-              stopCamera();
-              setPhase('submitting');
-              submitSamples(samples, true);
-              return;
-            }
-            samples.length = 0;
-            setProgress(0);
-            setMessage('Keep your face steady. Scanning again…');
-          }
-
-          await sleep(POLL_MS);
+          setProgress(0);
+          setMessage('Movement detected. Hold still and try again.');
         }
       } catch (err) {
         stopCamera();
-        setError(err.name === 'NotAllowedError' ? 'Please allow camera permission' : 'Could not start the camera or load face models');
+        setError(err.name === 'NotAllowedError' ? 'Please allow camera permission' : err.message || 'Could not start the camera');
         setPhase('error');
       }
     })();
@@ -245,8 +203,7 @@ export default function EnrollPage() {
         {phase === 'scanning' && (
           <>
             <video ref={videoRef} muted playsInline />
-            {countdown > 0 && <p className="countdown">{countdown}</p>}
-            {countdown === 0 && <p className="muted">Samples: {progress} / {SAMPLES} · Blink: {blinked ? 'OK' : 'pending'}</p>}
+            <p className="muted">Samples: {progress} / {SAMPLES}</p>
             <p className="muted">{message}</p>
           </>
         )}
